@@ -5,7 +5,6 @@ import json
 import re
 import time
 from datetime import timedelta
-from uuid import uuid4
 
 import requests
 
@@ -54,9 +53,6 @@ class GeminiClient:
                 report = json.loads(row[1])
                 # Never extend the original observation time on a cache hit.
                 db.commit()
-                self.store.activity("gemini_cache_hit", {"purpose": purpose, "backend": backend,
-                    "model": s.gemini_model, "request_id": report.get("request_id"),
-                    "original_observed_at": report.get("observed_at")}, at=now.isoformat())
                 return {**report, "cached": True}
             day = now.date().isoformat()
             if self.reserved_day != day:
@@ -69,8 +65,6 @@ class GeminiClient:
                 remaining = s.gemini_daily_budget - (used[0] if used else 0)
                 if remaining <= 0:
                     db.commit()
-                    self.store.activity("gemini_skipped", {"purpose": purpose, "backend": backend,
-                        "model": s.gemini_model, "status": "daily_budget"}, at=now.isoformat())
                     return {"status": "daily_budget", "observed_at": now.isoformat()}
                 block_size = s.gemini_reviews_per_cycle if backend == "developer" else 2 * len(s.symbols)
                 block = min(block_size, remaining)
@@ -98,11 +92,6 @@ class GeminiClient:
         else:
             url = ("https://aiplatform.googleapis.com/v1/projects/" + s.gemini_project
                    + "/locations/global/publishers/google/models/" + s.gemini_model + ":generateContent")
-        request_id = str(uuid4())
-        self.store.activity("gemini_request", {"request_id": request_id, "purpose": purpose,
-            "backend": backend, "model": s.gemini_model, "input_hash": identity,
-            "uses_search_tools": bool(payload.get("tools"))}, at=now.isoformat())
-        started = time.perf_counter()
         try:
             response = self.session.post(url, headers={"x-goog-api-key": self.key},
                 json=payload, timeout=(5, 35), allow_redirects=False)
@@ -121,15 +110,7 @@ class GeminiClient:
                           "usage": body.get("usageMetadata", {}), "finish_reason": candidate.get("finishReason")}
         except (requests.RequestException, ValueError, TypeError, KeyError, IndexError, AttributeError):
             report = {"status": "transport_or_format_error"}
-        report.update(observed_at=now.isoformat(), model=s.gemini_model, project=s.gemini_project,
-                      backend=backend, request_id=request_id)
-        self.store.activity("gemini_result", {"request_id": request_id, "purpose": purpose,
-            "backend": backend, "model": s.gemini_model, "status": report["status"],
-            "http_status": report.get("http_status", 200 if report["status"] in ("ok", "empty_response") else None),
-            "error_status": report.get("error_status"), "error_reasons": report.get("error_reasons"),
-            "usage": report.get("usage"), "finish_reason": report.get("finish_reason"),
-            "duration_ms": round((time.perf_counter()-started)*1000), "actual_billed_cost": None},
-            at=now.isoformat())
+        report.update(observed_at=now.isoformat(), model=s.gemini_model, project=s.gemini_project, backend=backend)
         # Error responses are cached too: a provider error is visible, never an approval.
         db.execute("INSERT OR REPLACE INTO gemini_cache VALUES(?,?,?,?)",
                    (self.account, identity, now.isoformat(), json.dumps(report, ensure_ascii=False, allow_nan=False)))

@@ -40,20 +40,14 @@ class TradingEngine:
     def run_cycle(self, scan_only=False):
         cutoff = self.clock()
         symbols = self.s.symbols
-        self.store.activity_context.update(mode="scan_only" if scan_only else "trading")
         try:
             portfolio, limits = self.api.portfolio(), self.api.limits()
             rows = self.api.prices(symbols)["result"]
             prices = {row["symbol"]: row for row in rows}
         except Exception as exc:
-            self.store.activity("cycle_failed", {"stage": "initial_api_reads", "error_type": type(exc).__name__})
             log.warning("사이클 조회 실패: %s (HTTP %s)", type(exc).__name__, getattr(exc, "status", None))
             return [{"action": "HOLD", "quantity": 0, "execution": "DATA_ERROR",
                      "reason": "초기 조회 실패; 주문 없음"}]
-        self.store.activity("cycle_started", {"symbols": list(symbols), "portfolio": portfolio,
-            "limits": limits, "gemini_backend": getattr(self.s, "gemini_backend", "developer"),
-            "gemini_model": getattr(self.s, "gemini_model", None),
-            "dry_run": getattr(self.s, "dry_run", True)}, at=cutoff.isoformat())
         day_risk = self.loss_guard.start_cycle(portfolio, cutoff)
         if day_risk.get("buy_halted"):
             log.warning("일일 손실 제한 도달(%s): 신규 매수 중단", day_risk.get("daily_return"))
@@ -296,7 +290,6 @@ class TradingEngine:
                         log.warning("조사 중간 저장 실패: %s", type(exc).__name__)
             except Exception as exc:
                 log.warning("종목 %s 분석 실패: %s", symbol, type(exc).__name__)
-                self.store.activity("symbol_failed", {"error_type": type(exc).__name__}, symbol)
                 results.append({"symbol": symbol, "action": "HOLD", "quantity": 0,
                                 "execution": "DATA_ERROR", "reason": "종목 입력 오류; 주문 없음"})
         if len(cycle_candles) == len(symbols) and all(cycle_candles.values()):
@@ -314,8 +307,4 @@ class TradingEngine:
             except (ValueError, TypeError, KeyError, ZeroDivisionError) as exc:
                 log.warning("과거 공시 결과 갱신 실패: %s", type(exc).__name__)
         self.gemini.client.release_reservations()
-        self.store.activity("cycle_finished", {"processed_symbols": len(results),
-            "portfolio_last_observed": portfolio,
-            "results": [{k: row.get(k) for k in ("symbol", "action", "quantity", "execution")}
-                        for row in results]})
         return results

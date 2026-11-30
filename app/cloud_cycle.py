@@ -239,8 +239,6 @@ def main():
             unresolved = store.unresolved_orders()
             if not probe:
                 with store.db:
-                    # Complete reports remain in the compressed activity_log.
-                    # The following tables are only recent views, not the archive.
                     for table in ("decisions", "policy_decisions", "news_reports"):
                         store.db.execute(f"DELETE FROM {table} WHERE id <= (SELECT MAX(id)-120 FROM {table})")
                 store.db.execute("VACUUM")

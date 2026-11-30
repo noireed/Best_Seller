@@ -200,8 +200,7 @@ class GeminiReview:
                     return {"status": "exit_not_corroborated", "verdict": "HOLD", "reason": result["reason"]}
             return {"status": "ok", **result, "verdict": verdict, "evidence_ids": ids, "sources": [sources[i] for i in sorted(set(ids))],
                     "observed_at": raw["observed_at"], "usage": raw.get("usage"), "cached": raw.get("cached", False),
-                    "backend": raw.get("backend", getattr(self.s, "gemini_backend", "developer")),
-                    "request_id": raw.get("request_id")}
+                    "backend": raw.get("backend", getattr(self.s, "gemini_backend", "developer"))}
         except json.JSONDecodeError:
             return {"status": "invalid_response", "validation_error": "malformed_json", "finish_reason": raw.get("finish_reason")}
         except (ValueError, TypeError, KeyError, IndexError) as exc:
