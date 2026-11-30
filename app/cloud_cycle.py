@@ -279,6 +279,8 @@ def main():
                               "dart_changed": comparison.get("dart_changed_action"),
                               "gemini_status": gemini.get("status"), "gemini_verdict": gemini.get("verdict"),
                               "gemini_http_status": gemini.get("http_status"),
+                              "loss_guard": row.get("loss_guard", {}).get("trigger"),
+                              "agent_tag": row.get("agent_tag"),
                               "gemini_validation_error": gemini.get("validation_error"),
                               "search_status": row.get("market_research", {}).get("status"),
                               "search_http_status": row.get("market_research", {}).get("http_status"),

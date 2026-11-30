@@ -11,6 +11,8 @@ class Store:
         self.db = sqlite3.connect(path)
         self.db.execute("CREATE TABLE IF NOT EXISTS decisions(id INTEGER PRIMARY KEY, at TEXT, symbol TEXT, technical TEXT, llm TEXT, action TEXT, reason TEXT)")
         self.db.execute("CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, at TEXT, symbol TEXT, side TEXT, quantity INTEGER, price INTEGER, status TEXT, response TEXT)")
+        if "tag" not in {r[1] for r in self.db.execute("PRAGMA table_info(orders)")}:
+            self.db.execute("ALTER TABLE orders ADD COLUMN tag TEXT")
         self.db.execute("CREATE TABLE IF NOT EXISTS news_reports(id INTEGER PRIMARY KEY, at TEXT, symbol TEXT, status TEXT, report TEXT)")
         self.db.execute("CREATE TABLE IF NOT EXISTS policy_decisions(id INTEGER PRIMARY KEY, at TEXT, symbol TEXT, report TEXT)")
         self.db.execute("CREATE TABLE IF NOT EXISTS order_intents(id INTEGER PRIMARY KEY, at TEXT, symbol TEXT, state TEXT, report TEXT)")
@@ -87,8 +89,8 @@ class Store:
         self.db.commit()
         self.order_checkpoint()
 
-    def order(self, symbol, side, quantity, price, status, response):
-        self.db.execute("INSERT INTO orders(at,symbol,side,quantity,price,status,response) VALUES(?,?,?,?,?,?,?)",
+    def order(self, symbol, side, quantity, price, status, response, tag=None):
+        self.db.execute("INSERT INTO orders(at,symbol,side,quantity,price,status,response,tag) VALUES(?,?,?,?,?,?,?,?)",
             (datetime.now(ZoneInfo("Asia/Seoul")).isoformat(), symbol, side, quantity, price, status,
-             json.dumps(response, ensure_ascii=False)))
+             json.dumps(response, ensure_ascii=False), tag))
         self.db.commit()

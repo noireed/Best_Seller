@@ -14,6 +14,7 @@ from .event_history import apply_history
 from .fundamental_analysis import apply_fundamentals
 from .news import load_aliases, parse_time
 from .gemini_review import GeminiReview
+from .loss_guard import LossGuard
 from .event_outcomes import available_history, filing_outcomes
 from .research_universe import COMPANIES
 import json
@@ -34,6 +35,7 @@ class TradingEngine:
         recorded = store.outcome_library()
         if isinstance(recorded, dict):
             self.historical_events.update(recorded)
+        self.loss_guard = LossGuard(settings, getattr(store, "db", None))
 
     def run_cycle(self, scan_only=False):
         cutoff = self.clock()
@@ -46,6 +48,9 @@ class TradingEngine:
             log.warning("사이클 조회 실패: %s (HTTP %s)", type(exc).__name__, getattr(exc, "status", None))
             return [{"action": "HOLD", "quantity": 0, "execution": "DATA_ERROR",
                      "reason": "초기 조회 실패; 주문 없음"}]
+        day_risk = self.loss_guard.start_cycle(portfolio, cutoff)
+        if day_risk.get("buy_halted"):
+            log.warning("일일 손실 제한 도달(%s): 신규 매수 중단", day_risk.get("daily_return"))
         aliases = {}
         held_symbols = {row["symbol"] for row in portfolio.get("holdings", []) if row.get("quantity", 0) > 0}
         symbols = sorted(symbols, key=lambda symbol: symbol not in held_symbols)
@@ -121,6 +126,12 @@ class TradingEngine:
                 decision = decide(tech, llm, economics, self.s)
                 action = decision["action"]
                 holding = next((h for h in portfolio.get("holdings", []) if h["symbol"] == symbol), {})
+                entry_price = holding.get("averagePrice") if holding.get("quantity", 0) > 0 else None
+                guard = self.loss_guard.review(symbol, action, price, entry_price, day_risk, tech,
+                                               held=holding.get("quantity", 0) > 0)
+                if guard["action"] != action:
+                    action = guard["action"]
+                    decision = {**decision, "action": action, "reason": guard["reason"]}
                 research = {"status": "disabled"}
                 if getattr(self.s, "intraday_research_enabled", True) and self.gemini.key:
                     try:
@@ -169,6 +180,9 @@ class TradingEngine:
                         "technical_reason": tech.get("reason"),
                         "decision": decision, "economic_news": economics,
                         "gemini_review": gemini, "position_sizing": sizing,
+                        "loss_guard": {**guard, "day": day_risk},
+                        # Gemini 검토 등이 뒤에서 판단을 다시 바꿨다면 에이전트 거래가 아닙니다.
+                        "agent_tag": guard["tag"] if action == guard["action"] else None,
                         "market_research": research, "historical_event_outcomes": history,
                         "dart": dart_report or {"status": "disabled"},
                         "news": {"status": report.get("status") if report else "disabled",
@@ -242,7 +256,10 @@ class TradingEngine:
                             if order.get("status") not in ("OPEN", "PARTIAL", "FILLED", "CANCELLED") or not order.get("orderId"):
                                 raise ValueError("unknown submission response")
                             item["execution"] = order["status"]
-                            self.store.order(symbol, action, quantity, price, item["execution"], order)
+                            self.store.order(symbol, action, quantity, price, item["execution"], order,
+                                             tag=item["agent_tag"])
+                            if guard["trigger"] == "STOP_LOSS":
+                                self.loss_guard.mark_stopped(symbol, day_risk)
                             self.store.finish_order(identity, "RESPONDED", order)
                         except Exception as exc:
                             rejected = isinstance(exc, APIError) and exc.status in (400, 401, 403, 404, 409, 422, 429)

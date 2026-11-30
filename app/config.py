@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     max_position_pct: float = Field(default=0.15, ge=0.01, le=1.0)
     max_order_value_krw: int = 2_000_000
     cash_reserve_pct: float = Field(default=0.10, ge=0, le=0.9)
+    daily_loss_limit_pct: float = Field(default=0.03, ge=0, le=0.5)
+    stop_loss_pct: float = Field(default=0.08, ge=0, le=0.9)
+    pullback_buy_enabled: bool = True
+    agent_tag: str = "loss_guard"
     min_confidence: float = Field(default=0.60, ge=0, le=1)
     db_path: str = "data/trading.db"
     log_level: str = "INFO"

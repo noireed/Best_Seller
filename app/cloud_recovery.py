@@ -6,6 +6,7 @@ import math
 import json
 
 from .news import parse_time
+from .loss_guard import KST, LossGuard
 
 
 def reconcile_orders(store, api, *, now=None):
@@ -102,7 +103,13 @@ def reconcile_orders(store, api, *, now=None):
         used.add(str(order["orderId"]))
         if str(order["orderId"]) not in recorded:
             price = order.get("executedPrice") or order.get("price") or request.get("price") or 0
-            store.order(symbol, order["side"], order["quantity"], price, order["status"], order)
+            store.order(symbol, order["side"], order["quantity"], price, order["status"], order,
+                        tag=request.get("agent_tag"))
             recorded.add(str(order["orderId"]))
+        if order["side"] == "SELL" and request.get("loss_guard", {}).get("trigger") == "STOP_LOSS":
+            # Restore the same guard as the normal acknowledgement path before its
+            # durable checkpoint. Use the server submission day, even after midnight.
+            day = parse_time(order["createdAt"]).astimezone(KST).date().isoformat()
+            LossGuard(None, store.db).mark_stopped(symbol, {"day": day})
         store.finish_order(identity, "RESPONDED", order)
     return store.unresolved_orders() == 0
