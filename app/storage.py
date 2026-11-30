@@ -3,9 +3,15 @@ from pathlib import Path
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from .event_history import EventHistory
+from . import activity_log
+import os
+from uuid import uuid4
 
 class Store:
     def __init__(self, path, *, order_checkpoint=None):
+        self.run_id = str(uuid4())
+        self.activity_context = {"workflow_run": os.environ.get("GITHUB_RUN_ID"),
+                                 "revision": os.environ.get("GITHUB_SHA")}
         self.order_checkpoint = order_checkpoint or (lambda: None)
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
@@ -18,7 +24,17 @@ class Store:
         self.db.execute("CREATE TABLE IF NOT EXISTS order_intents(id INTEGER PRIMARY KEY, at TEXT, symbol TEXT, state TEXT, report TEXT)")
         self.db.execute("CREATE TABLE IF NOT EXISTS company_event_outcomes(symbol TEXT PRIMARY KEY, report TEXT)")
         self.db.commit()
+        activity_log.initialize(self.db, self.run_id, datetime.now(ZoneInfo("Asia/Seoul")).isoformat())
         self.event_history = EventHistory(self.db)
+
+    def _activity(self, kind, report, symbol=None, at=None):
+        activity_log.append(self.db, self.run_id, kind,
+            at or datetime.now(ZoneInfo("Asia/Seoul")).isoformat(),
+            {**self.activity_context, **report}, symbol)
+
+    def activity(self, kind, report, symbol=None, at=None):
+        self._activity(kind, report, symbol, at)
+        self.db.commit()
 
     def outcome_library(self):
         return {symbol: json.loads(report) for symbol, report in self.db.execute("SELECT symbol,report FROM company_event_outcomes")}
@@ -50,6 +66,7 @@ class Store:
         self.db.execute("INSERT INTO policy_decisions(at,symbol,report) VALUES(?,?,?)",
                         (datetime.now(ZoneInfo("Asia/Seoul")).isoformat(), symbol,
                          json.dumps(report, ensure_ascii=False, allow_nan=False)))
+        self._activity("decision", report, symbol)
         self.db.commit()
 
     def unresolved_orders(self):
@@ -67,6 +84,7 @@ class Store:
         row = self.db.execute("INSERT INTO order_intents(at,symbol,state,report) VALUES(?,?,?,?)",
             (datetime.now(ZoneInfo("Asia/Seoul")).isoformat(), symbol, "SUBMITTING",
              json.dumps(report, ensure_ascii=False, allow_nan=False)))
+        self._activity("order_intent", {"intent_id": row.lastrowid, **report}, symbol)
         self.db.commit()
         try:
             self.order_checkpoint()
@@ -86,6 +104,7 @@ class Store:
             report = {**json.loads(current[0]), "last_error": report}
         self.db.execute("UPDATE order_intents SET state=?,report=? WHERE id=?",
                         (state, json.dumps(report, ensure_ascii=False, allow_nan=False), identity))
+        self._activity("order_resolution", {"intent_id": identity, "state": state, "report": report})
         self.db.commit()
         self.order_checkpoint()
 
@@ -93,4 +112,6 @@ class Store:
         self.db.execute("INSERT INTO orders(at,symbol,side,quantity,price,status,response,tag) VALUES(?,?,?,?,?,?,?,?)",
             (datetime.now(ZoneInfo("Asia/Seoul")).isoformat(), symbol, side, quantity, price, status,
              json.dumps(response, ensure_ascii=False), tag))
+        self._activity("order", dict(side=side, quantity=quantity, price=price, status=status,
+                                     response=response, tag=tag), symbol)
         self.db.commit()

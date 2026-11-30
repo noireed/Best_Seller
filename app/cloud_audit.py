@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from .cloud_cycle import Checkpoint
 from .gemini_review import quote_text
 from .news import parse_time
+from .activity_log import summary as activity_summary
 
 
 def summarize(database, metadata):
@@ -104,6 +105,7 @@ def summarize(database, metadata):
     except sqlite3.OperationalError:
         pass
     return {"cycle_metadata": metadata, "latest_grounded_symbols": len(rows), "rows": rows,
+            "activity_history": activity_summary(database),
             "unresolved_orders": pending,
             "order_reconciliations": reconciliations,
             "celltrion_response_diagnostics": diagnostics}
